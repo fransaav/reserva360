@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { calculateTotal, createReservation } from "../../src/domain/booking.js";
 
 test("calcula el total multiplicando tarifa por noches", () => {
-  assert.equal(calculateTotal(80, 3), 240);
+  assert.equal(calculateTotal(80, 3), 250); // FALLO CONTROLADO: experimento de Quality Gate (no mergear)
 });
 test("rechaza noches fuera del rango permitido", () => {
   assert.throws(() => calculateTotal(80, 0), /cantidad de noches/i);
