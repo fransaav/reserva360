@@ -1,5 +1,6 @@
 name: Reserva360 CI-CD
 
+# Flujo: Git event -> Build -> (Unit tests + API tests) -> UI/E2E -> Quality Gate -> Deploy
 on:
   pull_request:
     branches: [main]
@@ -7,13 +8,20 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Principio de minimo privilegio: el pipeline solo necesita leer el repositorio.
 permissions:
   contents: read
+
+# Si llega un nuevo push a la misma rama/PR, se cancela la ejecucion anterior.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     name: Build application
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Descargar el código
         uses: actions/checkout@v4
@@ -21,8 +29,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Instalar dependencias
-        run: npm install
+          cache: npm
+      - name: Instalar dependencias (reproducible con package-lock.json)
+        run: npm ci
       - name: Construir aplicación
         run: npm run build
       - name: Guardar artefacto de build
@@ -30,41 +39,59 @@ jobs:
         with:
           name: reserva360-build
           path: dist/
+          retention-days: 7
 
+  # unit-tests y api-tests dependen solo de build: corren en paralelo.
   unit-tests:
     name: Unit tests
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
-      - run: npm run test:unit
+          cache: npm
+      - run: npm ci
+      - name: Ejecutar pruebas unitarias
+        run: npm run test:unit
 
   api-tests:
     name: API tests
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
-      - run: npm run test:api
+          cache: npm
+      - run: npm ci
+      - name: Ejecutar pruebas de API
+        run: npm run test:api
 
+  # UI/E2E espera a que ambas suites anteriores pasen.
   ui-tests:
     name: UI E2E tests
     needs: [unit-tests, api-tests]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm install
+          cache: npm
+      - run: npm ci
+      # La app sirve la UI desde dist/ (express.static). Cada job corre en un runner limpio,
+      # asi que se reutiliza el artefacto generado por el job build.
+      - name: Descargar artefacto de build
+        uses: actions/download-artifact@v4
+        with:
+          name: reserva360-build
+          path: dist/
       - name: Instalar Chromium
         run: npx playwright install --with-deps chromium
       - name: Ejecutar UI tests
@@ -80,18 +107,48 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # Barrera de calidad explicita: solo pasa si todas las validaciones pasaron.
+  quality-gate:
+    name: Quality Gate
+    needs: [build, unit-tests, api-tests, ui-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Todas las validaciones aprobadas
+        run: |
+          echo "Build, Unit, API y UI/E2E terminaron correctamente."
+          echo "### ✅ Quality Gate aprobado" >> "$GITHUB_STEP_SUMMARY"
+          echo "Build, Unit tests, API tests y UI E2E tests en verde." >> "$GITHUB_STEP_SUMMARY"
+
+  # Deploy solo en push a main y solo si el Quality Gate paso. Nunca en Pull Requests.
   deploy:
     name: Deploy to Render
-    needs: [build, unit-tests, api-tests, ui-tests]
+    needs: quality-gate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - name: Solicitar despliegue a Render
         env:
           RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
         run: |
           if [ -z "$RENDER_DEPLOY_HOOK" ]; then
-            echo "Falta configurar el secreto RENDER_DEPLOY_HOOK"
-            exit 1
+            # El despliegue real es opcional en el laboratorio: se informa y no se rompe el pipeline.
+            echo "::notice::Secreto RENDER_DEPLOY_HOOK no configurado; se omite el despliegue real."
+            echo "### ⚠️ Deploy omitido: falta el secreto RENDER_DEPLOY_HOOK" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
           curl --fail --silent --show-error -X POST "$RENDER_DEPLOY_HOOK"
+          echo "### 🚀 Render recibió la solicitud de despliegue" >> "$GITHUB_STEP_SUMMARY"
+      - name: Smoke test post-deploy (/api/health)
+        if: vars.RENDER_APP_URL != ''
+        env:
+          RENDER_APP_URL: ${{ vars.RENDER_APP_URL }}
+        run: |
+          # El hook solo confirma que Render recibio la solicitud; aqui verificamos que la app responda.
+          for i in $(seq 1 20); do
+            if curl --fail --silent "$RENDER_APP_URL/api/health"; then
+              echo ""; echo "App saludable"; exit 0
+            fi
+            echo "Esperando que el despliegue termine ($i/20)..."; sleep 30
+          done
+          echo "La app no respondió en /api/health"; exit 1
