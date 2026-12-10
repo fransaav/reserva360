@@ -1,0 +1,43 @@
+name: Proyecto final - Rendimiento k6 (load/stress/spike)
+
+# Las pruebas largas no corren en cada PR: se ejecutan bajo demanda o de forma programada.
+on:
+  workflow_dispatch:
+    inputs:
+      escenario:
+        description: "Escenario k6"
+        type: choice
+        options: [load, stress, spike]
+        default: load
+  schedule:
+    - cron: "0 6 * * 1" # lunes 06:00 UTC: load semanal
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: proyecto-final
+
+jobs:
+  k6:
+    name: k6 ${{ inputs.escenario || 'load' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: proyecto-final/package-lock.json
+      - run: npm ci
+      - uses: grafana/setup-k6-action@v1
+      - name: Ejecutar escenario
+        run: npm run perf:${{ inputs.escenario || 'load' }}
+      - name: Publicar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-k6-${{ inputs.escenario || 'load' }}
+          path: proyecto-final/reports/k6/

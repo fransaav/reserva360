@@ -4,8 +4,10 @@ name: Reserva360 CI-CD
 on:
   pull_request:
     branches: [main]
+    paths-ignore: ["proyecto-final/**", ".github/workflows/proyecto-final*.yml"]
   push:
     branches: [main]
+    paths-ignore: ["proyecto-final/**", ".github/workflows/proyecto-final*.yml"]
   workflow_dispatch:
 
 # Principio de minimo privilegio: el pipeline solo necesita leer el repositorio.

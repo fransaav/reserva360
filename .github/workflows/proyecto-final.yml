@@ -1,0 +1,204 @@
+name: Proyecto final - Reserva360 QA
+
+# PR hacia main y push a main (solo si cambia el proyecto final o este workflow).
+on:
+  pull_request:
+    branches: [main]
+    paths: ["proyecto-final/**", ".github/workflows/proyecto-final.yml"]
+  push:
+    branches: [main]
+    paths: ["proyecto-final/**", ".github/workflows/proyecto-final.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proyecto-final-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: proyecto-final
+
+env:
+  NODE_VERSION: 22
+
+jobs:
+  build:
+    name: Build y validación
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: proyecto-final/package-lock.json
+      - name: Instalación reproducible (npm ci)
+        run: npm ci
+      - name: Validar sintaxis del código fuente
+        run: npm run check
+      - name: Smoke de arranque (los 3 servicios responden)
+        run: |
+          npm start > app.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -fsS http://localhost:3000/api/health && curl -fsS http://localhost:4001/health && curl -fsS http://localhost:4002/health && exit 0
+            sleep 1
+          done
+          cat app.log; exit 1
+
+  integration:
+    name: Pruebas de integración
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: proyecto-final/package-lock.json
+      - run: npm ci
+      - name: Booking API + Inventory API
+        run: npm run test:integration
+      - name: Publicar reporte JUnit
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-integracion
+          path: proyecto-final/reports/junit/
+          if-no-files-found: ignore
+
+  contract:
+    name: Pruebas de contrato (Pact)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: proyecto-final/package-lock.json
+      - run: npm ci
+      - name: Consumidor (Booking API) genera el pact
+        run: npm run test:contract:consumer
+      - name: Proveedor (Inventory API) verifica el pact
+        run: npm run test:contract:provider
+      - name: Publicar pact y reportes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: contrato-pact
+          path: |
+            proyecto-final/pacts/
+            proyecto-final/reports/junit/
+          if-no-files-found: ignore
+
+  ui:
+    name: Pruebas UI (Playwright)
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: proyecto-final/package-lock.json
+      - run: npm ci
+      - name: Instalar Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Ejecutar pruebas UI
+        run: npm run test:ui
+      - name: Publicar reporte Playwright
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reporte-playwright
+          path: |
+            proyecto-final/reports/
+            proyecto-final/test-results/
+          if-no-files-found: ignore
+
+  perf-smoke:
+    name: Rendimiento - smoke k6
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: proyecto-final/package-lock.json
+      - run: npm ci
+      - name: Instalar k6
+        uses: grafana/setup-k6-action@v1
+      - name: Smoke de rendimiento (1 VU, 1 min) con thresholds
+        run: npm run perf:smoke
+      - name: Publicar resultados k6
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: resultados-k6-smoke
+          path: proyecto-final/reports/k6/
+          if-no-files-found: ignore
+
+  quality-gate:
+    name: Quality Gate
+    needs: [build, integration, contract, ui, perf-smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Evaluar resultados obligatorios
+        working-directory: .
+        env:
+          BUILD: ${{ needs.build.result }}
+          INTEGRATION: ${{ needs.integration.result }}
+          CONTRACT: ${{ needs.contract.result }}
+          UI: ${{ needs.ui.result }}
+          PERF: ${{ needs.perf-smoke.result }}
+        run: |
+          {
+            echo "### Quality Gate - Reserva360"
+            echo "| Control | Resultado |"
+            echo "|---|---|"
+            echo "| Build y validación | $BUILD |"
+            echo "| Integración (Booking + Inventory) | $INTEGRATION |"
+            echo "| Contrato Pact consumidor/proveedor | $CONTRACT |"
+            echo "| UI Playwright | $UI |"
+            echo "| Smoke k6 (thresholds) | $PERF |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for r in "$BUILD" "$INTEGRATION" "$CONTRACT" "$UI" "$PERF"; do
+            if [ "$r" != "success" ]; then
+              echo "**❌ Quality Gate bloqueado: hay controles que no pasaron.**" >> "$GITHUB_STEP_SUMMARY"
+              echo "::error::Quality Gate bloqueado"
+              exit 1
+            fi
+          done
+          echo "**✅ Quality Gate aprobado.**" >> "$GITHUB_STEP_SUMMARY"
+
+  deploy-demo:
+    name: Despliegue a demo (opcional)
+    needs: quality-gate
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Solicitar despliegue
+        working-directory: .
+        env:
+          DEPLOY_HOOK: ${{ secrets.PROYECTO_FINAL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$DEPLOY_HOOK" ]; then
+            echo "::notice::Sin secreto PROYECTO_FINAL_DEPLOY_HOOK: se omite el despliegue real (opcional)."
+            echo "### Despliegue omitido: ambiente de demo no configurado" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST "$DEPLOY_HOOK"
