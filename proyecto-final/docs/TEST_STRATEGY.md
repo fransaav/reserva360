@@ -173,3 +173,23 @@ Load, stress y spike usan los mismos thresholds, pero corren bajo demanda o de f
 | H2 | Si Inventory responde un error con JSON y un código distinto de 404 o 409 (por ejemplo, 500), Booking reenvía ese código y ese cuerpo al cliente en lugar de normalizarlo a 503. Con cuerpo no JSON sí responde 503. | Baja | Análisis de código; IT-08 cubre el caso no JSON |
 | H3 | No hay forma de restablecer o sembrar datos sin reiniciar: tras 2 reservas el inventario se agota y, bajo carga, el flujo de reserva termina en 409. Se tuvo en cuenta en el diseño de k6. | Media (testabilidad) | Resultados de k6 |
 | H4 | La consulta de disponibilidad y el bloqueo son dos llamadas separadas (check-then-act). Hoy no hay sobreventa porque `reserve` es atómico en un solo proceso. Con varias instancias o una base de datos se necesitaría un bloqueo condicional o idempotencia. | Media (diseño) | IT-06 |
+
+## 10. Resultados de ejecución
+
+| Suite | Resultado local | Resultado en CI |
+|---|---|---|
+| Integración | 8/8 | ✅ |
+| Contrato Pact | 6 interacciones del consumidor + verificación del proveedor | ✅ |
+| UI Playwright | 9/9; 27/27 con `--repeat-each=3`, sin fallos intermitentes | ✅ |
+| k6 smoke / load / stress / spike | Todos los thresholds cumplidos (ver [RESULTADOS_RENDIMIENTO.md](RESULTADOS_RENDIMIENTO.md)) | Smoke ✅ |
+
+**Evidencia en GitHub Actions:**
+
+- **Ejecución exitosa** (push a `main`): [run 48561026438](https://github.com/fransaav/reserva360/actions/runs/48561026438). Los 7 jobs están en verde y se ejecuta el despliegue opcional.
+- **Ejecución fallida** (PR de demostración [#2](https://github.com/fransaav/reserva360/pull/2)): [run 48561572976](https://github.com/fransaav/reserva360/actions/runs/48561572976).
+  - El PR cambia `checkedAt` de Inventory de fecha ISO a número (epoch).
+  - Booking no usa ese campo, así que integración, UI y smoke **pasan**, pero la verificación Pact del proveedor **falla**:
+    - `$.checkedAt -> Expected '1796910908588' to match a timestamp pattern`
+    - `Expected 1796910908854 (Integer) to be the same type as '2026-12-10T12:00:00.000Z' (String)`
+  - El Quality Gate bloquea y el despliegue se omite.
+  - Esto demuestra que el contrato detecta un cambio incompatible que las demás suites no ven.

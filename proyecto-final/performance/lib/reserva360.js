@@ -28,7 +28,7 @@ export const THRESHOLDS = {
   checks: ["rate>0.99"],
 };
 
-export function userJourney() {
+export function userJourney(thinkTime = THINK_TIME) {
   group("consulta", () => {
     const rooms = http.get(`${BASE_URL}/api/inventory/rooms`, { tags: { name: "GET /rooms", tipo: "consulta" } });
     check(rooms, {
@@ -64,5 +64,5 @@ export function userJourney() {
     check(list, { "GET /bookings responde 200": (r) => r.status === 200 });
   });
 
-  sleep(THINK_TIME);
+  sleep(thinkTime);
 }

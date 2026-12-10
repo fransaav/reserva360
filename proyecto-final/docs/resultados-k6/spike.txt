@@ -1,0 +1,65 @@
+
+         /\      Grafana   /‾‾/  
+    /\  /  \     |\  __   /  /   
+   /  \/    \    | |/ /  /   ‾‾\ 
+  /          \   |   (  |  (‾)  |
+ / __________ \  |_|\_\  \_____/ 
+
+     execution: local
+        script: D:\Desarrollo\Personal\QA\Semana 4\Proyecto Final\reserva360-repo\proyecto-final\performance\spike.js
+        output: -
+
+     scenarios: (100.00%) 1 scenario, 40 max VUs, 4m30s max duration (incl. graceful stop):
+              * spike: Up to 40 looping VUs for 4m0s over 7 stages (gracefulRampDown: 30s, gracefulStop: 30s)
+
+  █ THRESHOLDS 
+
+    checks
+    ✓ 'rate>0.99' rate=100.00%
+
+    http_req_duration{tipo:consulta}
+    ✓ 'p(95)<800' p(95)=6.49ms
+
+    http_req_duration{tipo:reserva}
+    ✓ 'p(95)<1500' p(95)=8.27ms
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 24612   102.197375/s
+    checks_succeeded...: 100.00% 24612 out of 24612
+    checks_failed......: 0.00%   0 out of 24612
+
+    ✓ GET /rooms responde 200
+    ✓ GET /rooms devuelve 3 habitaciones
+    ✓ GET availability responde 200
+    ✓ GET availability incluye available booleano
+    ✓ POST /bookings responde 201 o 409
+    ✓ POST /bookings con cuerpo coherente
+    ✓ GET /bookings responde 200
+
+    CUSTOM
+    bookings_confirmed..............: 2      0.008305/s
+    bookings_rejected_unavailable...: 3514   14.59132/s
+
+    HTTP
+    http_req_duration...............: avg=2.92ms min=0s      med=2.08ms max=193.87ms p(90)=4.69ms p(95)=6.98ms
+      { expected_response:true }....: avg=2.92ms min=0s      med=2.08ms max=193.87ms p(90)=4.69ms p(95)=6.98ms
+      { tipo:consulta }.............: avg=2.66ms min=0s      med=1.83ms max=193.87ms p(90)=4.26ms p(95)=6.49ms
+      { tipo:reserva }..............: avg=3.69ms min=504.9µs med=2.77ms max=76.08ms  p(90)=5.61ms p(95)=8.27ms
+    http_req_failed.................: 0.00%  0 out of 14064
+    http_reqs.......................: 14064  58.3985/s
+
+    EXECUTION
+    iteration_duration..............: avg=1.01s  min=1s      med=1s     max=1.27s    p(90)=1.01s  p(95)=1.02s 
+    iterations......................: 3516   14.599625/s
+    vus.............................: 1      min=0          max=40
+    vus_max.........................: 40     min=40         max=40
+
+    NETWORK
+    data_received...................: 6.0 MB 25 kB/s
+    data_sent.......................: 1.7 MB 7.2 kB/s
+
+spike ✓ [ 100% ] 00/40 VUs  4m0s
